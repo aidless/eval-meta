@@ -93,19 +93,35 @@ def _kinds(rows: Sequence[dict[str, Any]]) -> list[str]:
 
 
 def score_kind(rows: Sequence[dict[str, Any]], kind: str,
-               min_edits: int = MIN_EDITS) -> TrustScore:
-    """给单个 edit kind 打分；证据不足返回 NOT_ASSESSED（不是可信）。"""
+               min_edits: int = MIN_EDITS,
+               regression_basis: str = "edit") -> TrustScore:
+    """给单个 edit kind 打分；证据不足返回 NOT_ASSESSED（不是可信）。
+
+    `regression_basis` 选回归率的计量口径，两种都只从落盘账本算：
+
+    - ``"edit"``（默认，旧口径）：`该 kind 记 regression 的编辑数 / 该 kind 编辑数`。
+      缺陷是 shared blame——同一候选里只要有一处未被预测的回归，`reconcile()`
+      会把在场所有编辑判 regression，于是回归率被压到只落 0.0 与 1.0 两极，
+      `REGRESSION_BLOCK_RATE` 在真账本上没有可辨识的翻转区间。
+    - ``"candidate"``：`candidate_regression_rate`（每行"这个候选有没有引入回归"
+      的 0/1 标记）在含该 kind 的行上取均值。候选级标记不受 shared blame 影响，
+      阈值区间因此变得可辨识。缺该键的旧账本退 `"edit"` 并打
+      `candidate_rate_missing`，不静默换口径。
+    """
     precisions: list[float] = []
     verdicts: list[str] = []
+    candidate_rates: list[float] = []
     fix_claims = 0
     invalid = 0
     for row in rows:
         if not row.get("valid", True):
             invalid += 1
             continue
+        carries_kind = False
         for edit in row.get("edits") or ():
             if not isinstance(edit, dict) or str(edit.get("kind") or "unknown") != kind:
                 continue
+            carries_kind = True
             verdicts.append(str(edit.get("verdict") or "unknown"))
             precision = edit.get("prediction_precision")
             numeric = isinstance(precision, (int, float)) and not isinstance(precision, bool)
@@ -115,19 +131,37 @@ def score_kind(rows: Sequence[dict[str, Any]], kind: str,
                 # 有修复声明（或已有精度载体）的编辑才该有精度载体；
                 # 纯防回归编辑（predicted_fix 为空）本来就没有修复可对账。
                 fix_claims += 1
+        if carries_kind:
+            rate = row.get("candidate_regression_rate")
+            if isinstance(rate, (int, float)) and not isinstance(rate, bool):
+                candidate_rates.append(float(rate))
     n_edits = len(verdicts)
     regressions = sum(1 for v in verdicts if v == "regression")
-    regression_rate = regressions / n_edits if n_edits else 0.0
     mean_precision = sum(precisions) / len(precisions) if precisions else None
-    basis = (f"n_edits={n_edits}, invalid={invalid}, "
+    requested = "candidate" if regression_basis == "candidate" else "edit"
+    no_candidate_rate = bool(requested == "candidate" and not candidate_rates)
+    if requested == "candidate" and candidate_rates:
+        regression_rate = sum(candidate_rates) / len(candidate_rates)
+        basis_note = "regression_basis=candidate"
+    elif requested == "candidate":
+        regression_rate = regressions / n_edits if n_edits else 0.0
+        basis_note = "regression_basis=edit(requested candidate)"
+    else:
+        regression_rate = regressions / n_edits if n_edits else 0.0
+        basis_note = "regression_basis=edit"
+    basis = (f"{basis_note}, n_edits={n_edits}, invalid={invalid}, "
              f"regressions={regressions}, fix_claims={fix_claims}, "
-             f"precision_carriers={len(precisions)}")
+             f"precision_carriers={len(precisions)}, "
+             f"candidate_rates={len(candidate_rates)}")
 
     if n_edits < min_edits:
         return TrustScore(kind, n_edits, invalid, mean_precision, regression_rate,
                           "NOT_ASSESSED", ("insufficient_evidence",), basis)
 
     reasons: list[str] = []
+    if no_candidate_rate:
+        # 旧账本没有候选级标记：口径请求了 candidate 也拿不到，明说而不是装作算过
+        reasons.append("candidate_rate_missing")
     if regression_rate > REGRESSION_BLOCK_RATE:
         reasons.append("regression_rate_high")
     if mean_precision is not None and mean_precision < PRECISION_TRUST_FLOOR:
@@ -159,10 +193,12 @@ def score_kind(rows: Sequence[dict[str, Any]], kind: str,
 
 
 def score_history(rows: Sequence[dict[str, Any]],
-                  min_edits: int = MIN_EDITS) -> dict[str, Any]:
+                  min_edits: int = MIN_EDITS,
+                  regression_basis: str = "edit") -> dict[str, Any]:
     """整份账本的总判决：任一类 L3 → BLOCK；有 L2/NOT_ASSESSED → WARN。"""
     kinds = _kinds(rows)
-    scores = {k: score_kind(rows, k, min_edits).to_dict() for k in kinds}
+    scores = {k: score_kind(rows, k, min_edits, regression_basis).to_dict()
+              for k in kinds}
     levels = {s["level"] for s in scores.values()}
     if not kinds:
         verdict = "NOT_ASSESSED"
@@ -180,11 +216,14 @@ def score_history(rows: Sequence[dict[str, Any]],
         "thresholds": {
             "min_edits": min_edits,
             "regression_block_rate": REGRESSION_BLOCK_RATE,
+            "regression_basis": ("candidate" if regression_basis == "candidate"
+                                 else "edit"),
             "precision_trust_floor": PRECISION_TRUST_FLOOR,
             "precision_blind_floor": PRECISION_BLIND_FLOOR,
             "regression_trust_ceil": REGRESSION_TRUST_CEIL,
         },
-        "basis": "verdicts.jsonl per-edit ledger; no success-rate or self-reported confidence",
+        "basis": ("verdicts.jsonl per-edit ledger; no success-rate or "
+                  f"self-reported confidence; regression_basis={regression_basis}"),
     }
 
 
@@ -226,12 +265,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--selftest", action="store_true", help="run RED/GREEN self-check")
     parser.add_argument("ledger", nargs="?", help="path to .evo/verdicts.jsonl")
     parser.add_argument("--min-edits", type=int, default=MIN_EDITS)
+    parser.add_argument("--regression-basis", choices=("edit", "candidate"),
+                        default="edit",
+                        help="回归率计量口径：edit（逐编辑，旧）或 candidate（逐候选）")
     args = parser.parse_args(argv)
     if args.selftest:
         return _run_selftest()
     if not args.ledger:
         parser.error("provide ledger path or --selftest")
-    print(json.dumps(score_history(load_verdicts(args.ledger), args.min_edits),
+    print(json.dumps(score_history(load_verdicts(args.ledger), args.min_edits,
+                                   args.regression_basis),
                      ensure_ascii=False, indent=2))
     return 0
 
