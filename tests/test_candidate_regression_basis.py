@@ -109,3 +109,29 @@ def test_score_history_threads_the_basis():
     assert cand_report["thresholds"]["regression_basis"] == "candidate"
     assert edit_report["verdict"] == "PASS"          # 编辑级零回归 + 高精度 → L1
     assert cand_report["verdict"] == "BLOCK"         # 候选级 0.9 → L3
+
+
+def test_explicit_candidate_rate_coverage_fields():
+    # item 3: 显式 coverage 字段（行覆盖）可直接消费，不靠解析 basis 文本
+    rows = _rows(4, kind="tool", candidate_rate=1.0)
+    rows += _rows(4, kind="tool")
+    for i, row in enumerate(rows[4:]):
+        row["run_id"] = f"old{i}"
+    s = score_kind(rows, "tool", regression_basis="candidate")
+    d = s.to_dict()
+    assert d["candidate_rate_rows_covered"] == 4
+    assert d["candidate_rows_with_kind"] == 8
+    assert "candidate_rates=4/8" in d["basis"]
+
+    # edit-basis rows 也应带字段（全覆盖或为 0 但语义一致）
+    s2 = score_kind(_rows(6, kind="tool", candidate_rate=0.5), "tool", regression_basis="edit")
+    d2 = s2.to_dict()
+    assert d2["candidate_rate_rows_covered"] == 6
+    assert d2["candidate_rows_with_kind"] == 6
+    assert d2["n_edits"] == 6
+
+    # score_history 透传到 kinds
+    report = score_history(rows, regression_basis="candidate")
+    kd = report["kinds"]["tool"]
+    assert kd["candidate_rate_rows_covered"] == 4
+    assert kd["candidate_rows_with_kind"] == 8

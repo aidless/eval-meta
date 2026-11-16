@@ -41,6 +41,8 @@ class TrustScore:
     level: str
     reasons: tuple[str, ...]
     basis: str
+    candidate_rate_rows_covered: int = 0
+    candidate_rows_with_kind: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -53,6 +55,8 @@ class TrustScore:
             "level": self.level,
             "reasons": list(self.reasons),
             "basis": self.basis,
+            "candidate_rate_rows_covered": self.candidate_rate_rows_covered,
+            "candidate_rows_with_kind": self.candidate_rows_with_kind,
         }
 
 
@@ -111,6 +115,7 @@ def score_kind(rows: Sequence[dict[str, Any]], kind: str,
     precisions: list[float] = []
     verdicts: list[str] = []
     candidate_rates: list[float] = []
+    candidate_rows_with_kind = 0
     fix_claims = 0
     invalid = 0
     for row in rows:
@@ -132,6 +137,7 @@ def score_kind(rows: Sequence[dict[str, Any]], kind: str,
                 # 纯防回归编辑（predicted_fix 为空）本来就没有修复可对账。
                 fix_claims += 1
         if carries_kind:
+            candidate_rows_with_kind += 1
             rate = row.get("candidate_regression_rate")
             if isinstance(rate, (int, float)) and not isinstance(rate, bool):
                 candidate_rates.append(float(rate))
@@ -152,11 +158,12 @@ def score_kind(rows: Sequence[dict[str, Any]], kind: str,
     basis = (f"{basis_note}, n_edits={n_edits}, invalid={invalid}, "
              f"regressions={regressions}, fix_claims={fix_claims}, "
              f"precision_carriers={len(precisions)}, "
-             f"candidate_rates={len(candidate_rates)}")
+             f"candidate_rates={len(candidate_rates)}/{candidate_rows_with_kind}")
 
     if n_edits < min_edits:
         return TrustScore(kind, n_edits, invalid, mean_precision, regression_rate,
-                          "NOT_ASSESSED", ("insufficient_evidence",), basis)
+                          "NOT_ASSESSED", ("insufficient_evidence",), basis,
+                          len(candidate_rates), candidate_rows_with_kind)
 
     reasons: list[str] = []
     if no_candidate_rate:
@@ -189,7 +196,8 @@ def score_kind(rows: Sequence[dict[str, Any]], kind: str,
     else:
         level = "L2"
     return TrustScore(kind, n_edits, invalid, mean_precision, regression_rate,
-                      level, tuple(reasons), basis)
+                      level, tuple(reasons), basis,
+                      len(candidate_rates), candidate_rows_with_kind)
 
 
 def score_history(rows: Sequence[dict[str, Any]],
