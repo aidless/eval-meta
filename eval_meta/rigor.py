@@ -23,10 +23,17 @@ import numpy as np
 
 # ---------- Wilson 置信区间 ----------
 
-def wilson_ci(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
-    """Wilson 95% 置信区间（用于比例）。"""
+def wilson_ci(k: float, n: int, z: float = 1.96) -> tuple[float, float]:
+    """Wilson 95% 置信区间（用于比例）。
+
+    k 是「成功数」：必须满足 0 <= k <= n。越界以前会静默算成 (1.0, 1.0)
+    （p>1 时 sqrt 得到 nan，再被 clamp 成 1.0），等于「11/10 的成功率 = 100%」，
+    现改为 ValueError——门宁可炸也不许把错误输入读成「完美」。
+    """
     if n <= 0:
         return (0.0, 0.0)
+    if not (0 <= k <= n):
+        raise ValueError(f"wilson_ci: k={k} 越界（要求 0 <= k <= n={n}）")
     p = k / n
     denom = 1 + z * z / n
     center = (p + z * z / (2 * n)) / denom
@@ -134,6 +141,18 @@ def kappa_touch_report(decisions: Sequence[AgreementDecision]) -> KappaReport:
     # 充高判据：被触及判决 κ 显著高于未触及（差值 > 0.1），且未触及判决有样本
     inflated = (len(untouched_j) > 0) and (k_touched - k_untouched > 0.1)
     warning = None
+    if len(untouched_j) == 0:
+        # 全部判决都被触及规则碰过 → 这个报告没有「真一致」的证据可言：κ_touched 是设计产物。
+        warning = (
+            f"no_untouched_decisions: {len(touched_j)} 判决全部被触及规则判定，"
+            f"kappa_touched={k_touched:.3f} 不是真一致证据，不得当作可靠性证据引用。"
+        )
+    elif len(set(untouched_j)) == 1 and len(set(untouched_h)) == 1:
+        # 未触及子集里人机判决都没有变异 → κ 在 pe==1 处退化，值恒为 1.0/0.0，无信息量
+        warning = (
+            f"degenerate_untouched_verdicts: 未触及判决的 judge 与 human 各自全同（{len(untouched_j)} 条），"
+            f"kappa_untouched={k_untouched:.3f} 是退化值，不携带一致性信息。"
+        )
     if inflated:
         warning = (
             f"kappa_inflated_by_touching: touched kappa={k_touched:.3f} >> "
@@ -195,6 +214,23 @@ def _run_selftest() -> int:
         failures += 1
     else:
         print(f"[PASS] RED3: wilson_ci=({lo:.3f},{hi:.3f}) contains 0.80")
+
+    # RED 4：k>n 必须炸（以前 sqrt(nan) 被 clamp 成 (1.0,1.0)，11/10 读成 100%）
+    try:
+        wilson_ci(11, 10)
+        print("[FAIL] RED4: wilson_ci(11,10) 应抛 ValueError")
+        failures += 1
+    except ValueError:
+        print("[PASS] RED4: wilson_ci(11,10) 抛 ValueError")
+
+    # RED 5：全部判决被触及 → 必须警告「没有真一致证据」
+    all_touched = [AgreementDecision(f"t{i}", True, True, touched=True, by_construction=True) for i in range(5)]
+    r = kappa_touch_report(all_touched)
+    if not (r.warning and r.warning.startswith("no_untouched_decisions")):
+        print(f"[FAIL] RED5: 全触及应警告 no_untouched_decisions，实得 warning={r.warning!r}")
+        failures += 1
+    else:
+        print("[PASS] RED5: 全触及警告 no_untouched_decisions")
 
     print(f"\n统计严谨门 selftest: {'PASS' if failures == 0 else f'FAIL ({failures})'}")
     return failures

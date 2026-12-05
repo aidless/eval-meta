@@ -18,8 +18,12 @@
 | `reliab` | §4.3 五九可靠性 | 蓝图 §4.3 | 样本高效可靠度估计（五九需 ~30 万样本）+ 达到目标所需样本量 | 6 |
 | `selfaudit` | §5 自我审计层 | `2606.30219` + `2608.08722` | 校准探针（已知真值）+ 失效分类 gamed/overfit/benign | 6 |
 | `ledger` | §2 证据链 | 内部程序文档 P1（不在仓内） | 数字有载体：claim-evidence 链 + 独立重算（不一致必抓） | 6 |
+| `trust`（P4） | §6 信任账本 | `2604.25850` AHE + `2605.27276` SIA | 逐编辑（edit kind）信任度四态 L1/L2/L3/NOT_ASSESSED，只从可复算的 per-edit 证据出结论 | 10 |
 
-**合计：46 个模块测试 + 10 个集成测试 + 3 个 CLI 测试 = 59 个测试被收集。**
+**合计：46 个模块测试 + 10 个集成测试 + 3 个 CLI 测试 = 59 个测试被收集**；另有 P4 增补
+（`trust` 10 + `precision_carrier` 4 + `candidate_regression_basis` 8 = 22 项，需要仓外
+`evoagent` 账本），因此**在本工作区内** `python3 -m pytest tests -q` 是 **84 passed**
+（2026-12-05 实测；独立 clone 口径仍是 49 passed + 10 skipped）。
 
 在**独立 clone**（无外部工作区）下实跑结果是 **49 passed + 10 skipped**：那 10 个集成测试
 依赖仓外兄弟目录的数据文件（`../llm-agent-projects/20-llm-eval-benchmark/data/` 与
