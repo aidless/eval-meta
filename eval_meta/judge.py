@@ -18,7 +18,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Sequence
 
-import numpy as np
 
 
 @dataclass(frozen=True)
@@ -139,6 +138,8 @@ def estimate_calibration(
     校准电池必须预注册（主指标唯一），否则本身成为被优化的目标。
     样本量 < min_samples 不算已校准。
     """
+    import numpy as np  # 只在真正拟合时才付 numpy 的 import 成本（~120ms）
+
     n = len(raw_scores)
     if n < min_samples:
         return JudgeCalibration(judge=judge, n_calibration=n, tau=tau, calibrated=False)

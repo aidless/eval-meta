@@ -15,10 +15,10 @@
 
 from __future__ import annotations
 
+import math
+import statistics
 from dataclasses import dataclass
 from typing import Sequence
-
-import numpy as np
 
 
 # ---------- Wilson 置信区间 ----------
@@ -37,7 +37,7 @@ def wilson_ci(k: float, n: int, z: float = 1.96) -> tuple[float, float]:
     p = k / n
     denom = 1 + z * z / n
     center = (p + z * z / (2 * n)) / denom
-    half = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / denom
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / denom
     lo = float(center - half)
     hi = float(center + half)
     # clamp 到 [0,1]（float64 精度可致 0.9999... < 1.0）
@@ -48,14 +48,16 @@ def wilson_ci(k: float, n: int, z: float = 1.96) -> tuple[float, float]:
 
 def cohens_d(scores_a: Sequence[float], scores_b: Sequence[float]) -> float:
     """Cohen's d 效应量（合并标准差）。"""
-    a = np.array(scores_a, dtype=float)
-    b = np.array(scores_b, dtype=float)
+    a = [float(x) for x in scores_a]
+    b = [float(x) for x in scores_b]
     if len(a) < 2 or len(b) < 2:
         return 0.0
-    pooled_sd = np.sqrt(((len(a) - 1) * a.std(ddof=1) ** 2 + (len(b) - 1) * b.std(ddof=1) ** 2) / (len(a) + len(b) - 2))
+    # 合并标准差用样本标准差 (ddof=1)，与 numpy 版 a.std(ddof=1) 同口径
+    pooled_var = ((len(a) - 1) * statistics.variance(a) + (len(b) - 1) * statistics.variance(b)) / (len(a) + len(b) - 2)
+    pooled_sd = math.sqrt(pooled_var)
     if pooled_sd == 0:
         return 0.0
-    return float((a.mean() - b.mean()) / pooled_sd)
+    return (statistics.fmean(a) - statistics.fmean(b)) / pooled_sd
 
 
 # ---------- κ 触及报告 ----------
