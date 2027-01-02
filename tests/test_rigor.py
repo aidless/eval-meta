@@ -69,3 +69,32 @@ def test_kappa_report_counts_separate():
     assert r.touched_count == 10
     assert r.untouched_count == 15
     assert r.total == 25
+
+
+# ---- 2026-12-05 五问第 3 条：输入域与退化样本 (RED 反证见 _run_selftest RED4/RED5) ----
+
+def test_wilson_ci_rejects_k_out_of_range():
+    """k>n 以前静默返回 (1.0, 1.0)：11/10 的成功率被读成 100%。"""
+    import pytest
+    with pytest.raises(ValueError):
+        wilson_ci(11, 10)
+    with pytest.raises(ValueError):
+        wilson_ci(-1, 10)
+
+
+def test_report_warns_when_every_decision_is_touched():
+    """全部判决被触及 → κ_touched 是设计产物，必须显式警告而不是默默返回 None。"""
+    decisions = [AgreementDecision(f"d{i}", judge_verdict=True, human_verdict=True,
+                                  touched=True, by_construction=True) for i in range(5)]
+    r = kappa_touch_report(decisions)
+    assert r.untouched_count == 0
+    assert r.warning is not None and r.warning.startswith("no_untouched_decisions")
+
+
+def test_report_warns_on_degenerate_untouched_verdicts():
+    """未触及子集人机判决全同 → κ 在 pe==1 处退化（恒 1.0），无信息量，必须点名。"""
+    decisions = [AgreementDecision(f"u{i}", judge_verdict=False, human_verdict=False,
+                                  touched=False) for i in range(3)]
+    r = kappa_touch_report(decisions)
+    assert r.kappa_untouched == 1.0
+    assert r.warning is not None and r.warning.startswith("degenerate_untouched_verdicts")

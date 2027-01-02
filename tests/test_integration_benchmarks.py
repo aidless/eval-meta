@@ -13,7 +13,7 @@ import json
 import pytest
 
 from eval_meta.conform import ModelPerformance, detect
-from eval_meta.rigor import wilson_ci, cohens_d
+from eval_meta.rigor import wilson_ci
 from eval_meta.ledger import Claim, ClaimState, Evidence, Ledger
 from eval_meta.siblings import BENCH_SKIP, bench_file
 

@@ -23,7 +23,7 @@ These tests read checkouts that are not published in this repository. Point `EVA
 
 ## Counts
 
-Clean clone, sibling files absent: **62 passed, 10 skipped, 72 collected**.
+Clean clone, sibling files absent: **88 passed, 10 skipped, 98 collected**.
 
 Those numbers are `eval_meta/inventory.py`. `tests/test_inventory.py` fails if collection, the `sibling_repo` marker, or this sentence drifts. The 10 skips are the two modules above and no others. Do not add the skips to the pass count.
 
@@ -41,3 +41,5 @@ python -m pytest tests/ -q -rs
 Not published to PyPI. There is no install badge.
 
 `FAILURE_MODES.md` records when a report can still be read as certifying a bad judge. `ARCHITECTURE.md` describes the seven checks.
+
+[Earlier technical notes and dated results](https://github.com/aidless/eval-meta/blob/a7783b68f8fe11b920d6b7d74b3850e75099f62b/README.md)

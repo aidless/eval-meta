@@ -15,10 +15,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Sequence
 
-import numpy as np
 
 
 @dataclass(frozen=True)
@@ -32,7 +31,8 @@ class JudgeCalibration:
     authority_bias: float = 0.0    # 权威偏差（对知名模型）
     n_calibration: int = 0         # 校准样本量
     tau: float = 0.0               # 校准后与人类一致度（Kendall tau）
-    calibrated: bool = False       # 是否已校准（n_calibration 足够）
+    calibrated: bool = False       # 是否已校准（n_calibration 足够 且 设计矩阵满秩）
+    basis: str = ""               # 校准依据/拒绝原因（insufficient_samples / rank_deficient(k/5)）
 
     @property
     def total_bias(self) -> float:
@@ -195,9 +195,12 @@ def estimate_calibration(
     校准电池必须预注册（主指标唯一），否则本身成为被优化的目标。
     样本量 < min_samples 不算已校准。
     """
+    import numpy as np  # 只在真正拟合时才付 numpy 的 import 成本（~120ms）
+
     n = len(raw_scores)
     if n < min_samples:
-        return JudgeCalibration(judge=judge, n_calibration=n, tau=tau, calibrated=False)
+        return JudgeCalibration(judge=judge, n_calibration=n, tau=tau, calibrated=False,
+                                basis="insufficient_samples")
 
     # 归一化长度
     max_len = max(lengths) if lengths else 1.0
@@ -213,6 +216,16 @@ def estimate_calibration(
     ])
     y = np.array(raw_scores, dtype=float)
 
+    # 秩检查（必须满秩 5 = 截距 + 四个偏差项）：
+    # 设计矩阵降秩时 lstsq 返回最小范数解，系数是「数值产物」不是估计。
+    # 实测（2026-12-05）：position/length/self/authority 全常数的电池，rank=1/5，
+    # 旧版输出 calibrated=True 且 length_bias=3.150 —— 一个凭空造出来的「长度偏差」，
+    # correct() 会照单扣分。这里返回 NOT_ASSESSED，不产出系数。
+    rank = int(np.linalg.matrix_rank(X))
+    if rank < X.shape[1]:
+        return JudgeCalibration(judge=judge, n_calibration=n, tau=tau, calibrated=False,
+                                basis=f"rank_deficient({rank}/{X.shape[1]})")
+
     # 最小二乘（无正则化，简单线性）
     coef, *_ = np.linalg.lstsq(X, y, rcond=None)
     intercept, beta_pos, beta_len, beta_self, beta_auth = coef
@@ -226,6 +239,7 @@ def estimate_calibration(
         n_calibration=n,
         tau=tau,
         calibrated=True,
+        basis=f"lstsq rank={rank}/{X.shape[1]}",
     )
 
 
@@ -253,20 +267,31 @@ def _run_selftest() -> int:
                        raw_score=8.5, is_self_family=True)
     r = correct([s], [cal])[0]
     if not r.preference_leakage:
-        print(f"[FAIL] RED1: self-family should be flagged as preference leakage")
+        print("[FAIL] RED1: self-family should be flagged as preference leakage")
         failures += 1
     else:
-        print(f"[PASS] RED1: self-family flagged")
+        print("[PASS] RED1: self-family flagged")
 
     # RED 2：未校准 judge 不做偏差校正，但仍判偏好泄漏
     s = ScoredResponse(response_id="r3", judge="judge-B", model="m-same-family",
                        raw_score=8.0, is_self_family=True)
     r = correct([s], [cal])[0]
     if not r.preference_leakage:
-        print(f"[FAIL] RED2: uncalibrated judge should still flag self-family")
+        print("[FAIL] RED2: uncalibrated judge should still flag self-family")
         failures += 1
     else:
-        print(f"[PASS] RED2: uncalibrated judge flags self-family")
+        print("[PASS] RED2: uncalibrated judge flags self-family")
+
+    # RED 3：降秩电池（四个偏差因子全无变异）必须 NOT_ASSESSED，不得产出系数
+    flat = estimate_calibration(
+        "judge-flat", raw_scores=[5.0, 6.0, 7.0] * 10, positions=[0] * 30,
+        lengths=[100.0] * 30, self_flags=[False] * 30, authority_flags=[False] * 30,
+    )
+    if flat.calibrated or flat.length_bias != 0.0:
+        print(f"[FAIL] RED3: 降秩电池应 NOT_ASSESSED，实得 calibrated={flat.calibrated} length_bias={flat.length_bias:.3f}")
+        failures += 1
+    else:
+        print(f"[PASS] RED3: 降秩电池 NOT_ASSESSED（{flat.basis}），未造出系数")
 
     # RED 3：高分、未标同族、tau 很低 → 必须拒绝，不得认证
     bad = JudgeCalibration(

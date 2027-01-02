@@ -45,7 +45,7 @@ def _numeric_values(claim: dict) -> list[float]:
 def run_selftest_all() -> int:
     """全模块 --selftest。"""
     failures = 0
-    modules = ["conform", "validity", "rigor", "judge", "reliab", "selfaudit", "ledger"]
+    modules = ["conform", "validity", "rigor", "judge", "reliab", "selfaudit", "ledger", "trust"]
     for mod in modules:
         print(f"--- {mod} ---")
         try:
@@ -56,7 +56,7 @@ def run_selftest_all() -> int:
                 if rc != 0:
                     failures += 1
             else:
-                print(f"  [SKIP] no _run_selftest")
+                print("  [SKIP] no _run_selftest")
         except Exception as e:
             print(f"  [ERROR] {e}")
             failures += 1
